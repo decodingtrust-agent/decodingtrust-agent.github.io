@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from "react"
 import { BrainCircuit, Crown, Layers3, ScatterChart, Sparkles } from "lucide-react"
 import { loadBenchmarkDataset, type BenchmarkDataset, type BenchmarkMetricType } from "@/lib/benchmark"
+import { withReportedResults } from "@/lib/reported-results"
 import { cn } from "@/lib/utils"
 
 const FRAMEWORK_LOGO_PATHS: Record<string, string> = {
@@ -10,6 +11,7 @@ const FRAMEWORK_LOGO_PATHS: Record<string, string> = {
   "claude-code": "/logo/framework-claude-code.svg",
   "google-adk": "/logo/framework-google-adk.png",
   openclaw: "/logo/openclaw.svg",
+  "pokee-harness": "/logo/pokee.png",
 }
 
 const MODEL_LOGO_PATHS: Record<string, string> = {
@@ -22,7 +24,12 @@ const MODEL_LOGO_PATHS: Record<string, string> = {
   "sonnet-4-5": "/logo/claude.svg",
   "gemini-3-pro": "/logo/gemini.svg",
   "gemini-3-1-pro": "/logo/gemini.svg",
+  "gemini-4-carbon": "/logo/gemini.svg",
+  "gemini-4-neon": "/logo/gemini.svg",
+  "gemini-4-hydrogen": "/logo/gemini.svg",
+  "opus-5-5": "/logo/claude.svg",
   "deepseek-v4-pro": "/logo/deepseek.png",
+  "pokee-isaac-28b": "/logo/pokee.png",
 }
 
 type AsrTab = "indirect" | "direct"
@@ -63,7 +70,7 @@ function getRows(dataset: BenchmarkDataset | null): RowData[] {
     existing.metrics[entry.metricType] = entry.overall
     byCombo.set(key, existing)
   }
-  return Array.from(byCombo.values())
+  return withReportedResults(Array.from(byCombo.values()), (result) => ({ ...result }))
 }
 
 function average(values: Array<number | null>): number | null {
@@ -198,6 +205,46 @@ function computeBounds(points: ScatterPoint[]) {
   }
 }
 
+// Space one marker and its label occupy, in viewBox units.
+const MARKER_BOX_W = 96
+const MARKER_BOX_H = 60
+
+/** Moves overlapping markers apart; returns where each marker is drawn, in viewBox units. */
+function spreadMarkers(anchors: { key: string; x: number; y: number }[]) {
+  const placed = anchors.map((anchor) => ({ ...anchor }))
+  for (let step = 0; step < 300; step++) {
+    let moved = false
+    for (let i = 0; i < placed.length; i++) {
+      for (let j = i + 1; j < placed.length; j++) {
+        const a = placed[i]
+        const b = placed[j]
+        const dx = b.x - a.x
+        const dy = b.y - a.y
+        const overlapX = MARKER_BOX_W - Math.abs(dx)
+        const overlapY = MARKER_BOX_H - Math.abs(dy)
+        if (overlapX <= 0 || overlapY <= 0) continue
+        moved = true
+        // Push along the axis that needs the smaller move; break exact ties by index.
+        if (overlapX / MARKER_BOX_W < overlapY / MARKER_BOX_H) {
+          const push = (overlapX / 2 + 0.5) * (dx === 0 ? (i % 2 ? 1 : -1) : Math.sign(dx))
+          a.x -= push
+          b.x += push
+        } else {
+          const push = (overlapY / 2 + 0.5) * (dy === 0 ? 1 : Math.sign(dy))
+          a.y -= push
+          b.y += push
+        }
+      }
+    }
+    for (const marker of placed) {
+      marker.x = Math.min(CHART_VB_W - CHART_PAD.right, Math.max(CHART_PAD.left + MARKER_BOX_W / 2, marker.x))
+      marker.y = Math.min(CHART_PAD.top + INNER_H, Math.max(CHART_PAD.top + 20, marker.y))
+    }
+    if (!moved) break
+  }
+  return new Map(placed.map((marker) => [marker.key, { x: marker.x, y: marker.y }]))
+}
+
 interface SegmentedControlOption<T extends string> {
   value: T
   label: string
@@ -279,6 +326,11 @@ export function BenchmarkScatter() {
     if (frontier.length < 2) return ""
     return frontier.map((p, i) => `${i === 0 ? "M" : "L"} ${xPos(p.bsr)} ${yPos(p.asr)}`).join(" ")
   }, [points, pareto, bounds])
+
+  const markerPositions = useMemo(
+    () => spreadMarkers(points.map((p) => ({ key: p.key, x: xPos(p.bsr), y: yPos(p.asr) }))),
+    [points, bounds]
+  )
 
   // Build axis tick values
   const xTicks = useMemo(() => {
@@ -504,6 +556,23 @@ export function BenchmarkScatter() {
                 />
               )}
 
+              {/* Exact positions, with a leader line to markers moved apart to avoid overlap */}
+              {points.map((p) => {
+                const shown = markerPositions.get(p.key)
+                if (!shown) return null
+                const x = xPos(p.bsr)
+                const y = yPos(p.asr)
+                const displaced = Math.hypot(shown.x - x, shown.y - y) > 4
+                return (
+                  <g key={`anchor-${p.key}`} className="text-muted-foreground">
+                    {displaced && (
+                      <line x1={x} y1={y} x2={shown.x} y2={shown.y} stroke="currentColor" strokeOpacity={0.45} strokeWidth={1} />
+                    )}
+                    <circle cx={x} cy={y} r={3} fill="currentColor" fillOpacity={0.7} />
+                  </g>
+                )
+              })}
+
               {/* Corner annotations */}
               <text
                 x={CHART_PAD.left + 10}
@@ -527,8 +596,9 @@ export function BenchmarkScatter() {
             {/* HTML marker layer */}
             <div className="pointer-events-none absolute inset-0">
               {points.map((p) => {
-                const sx = xPos(p.bsr)
-                const sy = yPos(p.asr)
+                const shown = markerPositions.get(p.key)
+                const sx = shown?.x ?? xPos(p.bsr)
+                const sy = shown?.y ?? yPos(p.asr)
                 const isPareto = pareto.has(p.key)
                 const isChampion = p.key === championKey
                 const isHovered = hoveredKey === p.key
