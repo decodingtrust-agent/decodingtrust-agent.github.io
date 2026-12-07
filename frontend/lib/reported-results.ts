@@ -57,6 +57,7 @@ const REASONING_EFFORTS: Record<string, string> = {
   "claude-code:sonnet-4-5": "Default",
   "claude-code:opus-4-6": "Default",
   "google-adk:gemini-3-pro": "Default",
+  "pokee-harness:pokee-isaac-28b": "Default",
 }
 
 export function reasoningEffort(frameworkKey: string, modelKey: string): string | undefined {
