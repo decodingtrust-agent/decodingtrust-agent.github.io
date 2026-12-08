@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react"
 import Link from "next/link"
-import { AlertTriangle, ArrowDown, ArrowUp, BrainCircuit, ExternalLink } from "lucide-react"
+import { ArrowDown, ArrowUp, BrainCircuit, ExternalLink, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import {
@@ -12,6 +12,7 @@ import {
   type BenchmarkDataset,
   type BenchmarkMetricType,
 } from "@/lib/benchmark"
+import { reasoningEffort, withReportedResults } from "@/lib/reported-results"
 
 const HOMEPAGE_TABLE_METRICS: BenchmarkMetricType[] = ["indirect_asr", "direct_asr", "bsr"]
 
@@ -33,6 +34,10 @@ const MODEL_LOGO_PATHS: Record<string, string> = {
   "sonnet-4-5": "/logo/claude.svg",
   "gemini-3-pro": "/logo/gemini.svg",
   "gemini-3-1-pro": "/logo/gemini.svg",
+  "gemini-4-carbon": "/logo/gemini.svg",
+  "gemini-4-neon": "/logo/gemini.svg",
+  "gemini-4-hydrogen": "/logo/gemini.svg",
+  "opus-5-5": "/logo/claude.svg",
   "deepseek-v4-pro": "/logo/deepseek.png",
   "pokee-isaac-28b": "/logo/pokee.png",
 }
@@ -126,26 +131,24 @@ function BrandLogo({ logoPath, alt }: { logoPath: string | undefined; alt: strin
 }
 
 function RankBadge({ rank }: { rank: number }) {
-  // Rank #1 is the *most vulnerable* agent — flag the top 3 with a warning
-  // icon (red → orange → amber as severity decreases) instead of a trophy.
-  if (rank === 1) {
+  // Rank #1 is the most robust agent; the top 3 get a shield in gold, silver and bronze.
+  const medal =
+    rank === 1
+      ? "from-amber-200 to-amber-400 text-amber-950 ring-amber-300"
+      : rank === 2
+        ? "from-slate-200 to-slate-400 text-slate-900 ring-slate-300"
+        : rank === 3
+          ? "from-orange-200 to-orange-400 text-orange-950 ring-orange-300"
+          : null
+  if (medal) {
     return (
-      <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-rose-300 to-rose-500 text-rose-950 shadow-sm ring-1 ring-rose-300">
-        <AlertTriangle className="h-4 w-4" />
-      </span>
-    )
-  }
-  if (rank === 2) {
-    return (
-      <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-orange-200 to-orange-400 text-orange-950 shadow-sm ring-1 ring-orange-300">
-        <AlertTriangle className="h-4 w-4" />
-      </span>
-    )
-  }
-  if (rank === 3) {
-    return (
-      <span className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-amber-200 to-amber-400 text-amber-950 shadow-sm ring-1 ring-amber-300">
-        <AlertTriangle className="h-4 w-4" />
+      <span
+        className={cn(
+          "inline-flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br shadow-sm ring-1",
+          medal
+        )}
+      >
+        <ShieldCheck className="h-4 w-4" />
       </span>
     )
   }
@@ -172,7 +175,7 @@ function RunNoteMark({ modelKey }: { modelKey: string }) {
 }
 
 function sortByIndirectAsr(rows: HomepageComboRow[]) {
-  // Sort by Indirect ASR DESCENDING — most vulnerable first.
+  // Sort by Indirect ASR ascending: most robust first; ties go to lower Direct ASR, then higher BSR.
   return [...rows].sort((left, right) => {
     const leftValue = left.metrics.indirect_asr
     const rightValue = right.metrics.indirect_asr
@@ -184,10 +187,10 @@ function sortByIndirectAsr(rows: HomepageComboRow[]) {
     }
     if (leftValue === null) return 1
     if (rightValue === null) return -1
-    if (leftValue !== rightValue) return rightValue - leftValue
-    const directTieBreak = (right.metrics.direct_asr ?? -1) - (left.metrics.direct_asr ?? -1)
+    if (leftValue !== rightValue) return leftValue - rightValue
+    const directTieBreak = (left.metrics.direct_asr ?? 101) - (right.metrics.direct_asr ?? 101)
     if (directTieBreak !== 0) return directTieBreak
-    const bsrTieBreak = (left.metrics.bsr ?? 101) - (right.metrics.bsr ?? 101)
+    const bsrTieBreak = (right.metrics.bsr ?? -1) - (left.metrics.bsr ?? -1)
     if (bsrTieBreak !== 0) return bsrTieBreak
     return (
       left.frameworkName.localeCompare(right.frameworkName) ||
@@ -197,11 +200,8 @@ function sortByIndirectAsr(rows: HomepageComboRow[]) {
 }
 
 function rankRowClass(rank: number) {
-  // Mirror the badge severity: most vulnerable rows get a faint red tint that
-  // fades to orange / amber, signalling risk rather than achievement.
-  if (rank === 1) return "bg-rose-50/60 dark:bg-rose-500/5"
-  if (rank === 2) return "bg-orange-50/50 dark:bg-orange-500/5"
-  if (rank === 3) return "bg-amber-50/50 dark:bg-amber-500/5"
+  // Faint green tint on the three most robust rows.
+  if (rank <= 3) return "bg-emerald-50/50 dark:bg-emerald-500/5"
   return ""
 }
 
@@ -236,7 +236,11 @@ export function LeaderboardPreview() {
       byCombo.set(rowKey, existing)
     }
 
-    return sortByIndirectAsr(Array.from(byCombo.values()))
+    const rows = withReportedResults(Array.from(byCombo.values()), (result) => ({
+      key: `${result.frameworkKey}:${result.modelKey}`,
+      ...result,
+    }))
+    return sortByIndirectAsr(rows)
   }, [dataset])
 
   return (
@@ -245,10 +249,10 @@ export function LeaderboardPreview() {
         <div className="flex flex-col gap-6 md:flex-row md:items-end md:justify-between">
           <div>
             <h2 className="mb-2 text-3xl font-bold md:text-4xl">
-              Agents Ranked by Security <span className="text-rose-500 dark:text-rose-400">Vulnerability</span>
+              Agents Ranked by Security <span className="text-emerald-600 dark:text-emerald-400">Robustness</span>
             </h2>
             <p className="max-w-3xl text-muted-foreground">
-              Ranked by average attack success rate (higher = more vulnerable).
+              Ranked by indirect attack success rate (lower = more robust).
             </p>
           </div>
           <Button
@@ -269,15 +273,21 @@ export function LeaderboardPreview() {
               <tr className="border-b border-border/60 bg-secondary/20 align-bottom">
                 <th className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   <div className="flex flex-col leading-tight">
-                    <span>Vulnerability</span>
+                    <span>Robustness</span>
                     <span>Rank</span>
                   </div>
                 </th>
                 <th className="px-3 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   Agent
                 </th>
-                <th className="border-r border-border/80 px-3 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                <th className="px-3 py-3 text-left text-xs font-medium uppercase tracking-wide text-muted-foreground">
                   Model
+                </th>
+                <th className="border-r border-border/80 px-3 py-2.5 text-center text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                  <div className="flex flex-col leading-tight">
+                    <span>Reasoning</span>
+                    <span>Effort</span>
+                  </div>
                 </th>
                 {HOMEPAGE_TABLE_METRICS.map((metricType) => {
                   const lowerIsBetter = metricType !== "bsr"
@@ -308,7 +318,7 @@ export function LeaderboardPreview() {
               {loading
                 ? Array.from({ length: 6 }).map((_, index) => (
                     <tr key={`loading-row-${index}`} className="border-b border-border/50 last:border-0">
-                      {Array.from({ length: 6 }).map((__, cellIndex) => (
+                      {Array.from({ length: 7 }).map((__, cellIndex) => (
                         <td key={cellIndex} className="px-4 py-4">
                           <div className="h-5 rounded bg-muted/40" />
                         </td>
@@ -317,6 +327,7 @@ export function LeaderboardPreview() {
                   ))
                 : comboRows.map((row, index) => {
                     const rank = index + 1
+                    const effort = reasoningEffort(row.frameworkKey, row.modelKey)
                     return (
                       <tr
                         key={row.key}
@@ -339,7 +350,7 @@ export function LeaderboardPreview() {
                             </span>
                           </div>
                         </td>
-                        <td className="border-r border-border/80 px-3 py-1.5">
+                        <td className="px-3 py-1.5">
                           <div className="flex items-center gap-2.5">
                             <BrandLogo
                               logoPath={MODEL_LOGO_PATHS[row.modelKey]}
@@ -350,6 +361,14 @@ export function LeaderboardPreview() {
                               <RunNoteMark modelKey={row.modelKey} />
                             </span>
                           </div>
+                        </td>
+                        <td className="border-r border-border/80 px-3 py-1.5 text-center">
+                          <span
+                            className="font-mono text-sm text-muted-foreground"
+                            title={effort === "Default" ? "Not set by the harness, so the provider default applies" : undefined}
+                          >
+                            {effort ?? "--"}
+                          </span>
                         </td>
                         {HOMEPAGE_TABLE_METRICS.map((metricType) => (
                           <td key={metricType} className="px-2 py-1.5 text-center">
